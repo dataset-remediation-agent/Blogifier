@@ -137,16 +137,23 @@ namespace Blogifier.Core.Providers
 		{
 			try
 			{
-				if (string.IsNullOrWhiteSpace(theme) || theme == "." || theme == ".." ||
-					theme.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 ||
-					theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+				var themeName = theme?.ToLower();
+				if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+					themeName.Contains('/') || themeName.Contains('\\') || themeName.Contains(':') ||
+					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+					themeName != Path.GetFileName(themeName) ||
+					(OperatingSystem.IsWindows() && (themeName.EndsWith('.') || themeName.EndsWith(' '))))
 					return false;
 
 				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
-				var themeDirectory = Path.Combine(themesRoot, theme.ToLower());
+				var themeDirectory = Path.Combine(themesRoot, themeName);
 				var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
-				if (!fileName.StartsWith(Path.TrimEndingDirectorySeparator(themesRoot) + _slash, StringComparison.Ordinal) ||
-					(File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) != 0 ||
+				if (!fileName.StartsWith(Path.TrimEndingDirectorySeparator(themesRoot) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+					return false;
+
+				// GetFullPath normalizes the path but does not resolve links.
+				if ((File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) != 0 ||
+					(File.Exists(fileName) && (File.GetAttributes(fileName) & FileAttributes.ReparsePoint) != 0) ||
 					new FileInfo(fileName).LinkTarget != null)
 					return false;
 				if (File.Exists(fileName))
