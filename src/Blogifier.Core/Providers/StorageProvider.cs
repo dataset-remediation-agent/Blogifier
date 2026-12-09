@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -211,6 +212,12 @@ namespace Blogifier.Core.Providers
 
 		public async Task<string> UploadFromWeb(Uri requestUri, string root, string path = "")
 		{
+			if (requestUri == null || !requestUri.IsAbsoluteUri ||
+				(requestUri.Scheme != Uri.UriSchemeHttp && requestUri.Scheme != Uri.UriSchemeHttps))
+			{
+				throw new HttpRequestException("Remote downloads require an absolute HTTP or HTTPS URL.");
+			}
+
 			path = path.Replace("/", _slash);
 			VerifyPath(path);
 
@@ -219,8 +226,45 @@ namespace Blogifier.Core.Providers
 				 Path.Combine(_storageRoot, fileName) :
 				 Path.Combine(_storageRoot, path + _slash + fileName);
 
-			HttpClient client = new HttpClient();
-			var response = await client.GetAsync(requestUri);
+			using var client = new HttpClient(new SocketsHttpHandler
+			{
+				AllowAutoRedirect = false,
+				UseProxy = false,
+				ConnectCallback = async (context, cancellationToken) =>
+				{
+					var destination = context.DnsEndPoint;
+					var addresses = IPAddress.TryParse(destination.Host, out var literal)
+						? new[] { literal }
+						: await Dns.GetHostAddressesAsync(destination.Host, cancellationToken);
+					foreach (var address in addresses)
+					{
+						if (!IsPublicDownloadAddress(address))
+							continue;
+
+						// Connect to the checked address without resolving the hostname again.
+						var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+						try
+						{
+							await socket.ConnectAsync(new IPEndPoint(address, destination.Port), cancellationToken);
+							return new NetworkStream(socket, ownsSocket: true);
+						}
+						catch (SocketException) when (!cancellationToken.IsCancellationRequested)
+						{
+							socket.Dispose();
+						}
+						catch
+						{
+							socket.Dispose();
+							throw;
+						}
+					}
+
+					throw new HttpRequestException("Could not connect to a public address for the remote download.");
+				}
+			});
+			using var response = await client.GetAsync(requestUri);
+			if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400)
+				throw new HttpRequestException("Remote download redirects are not allowed.");
 			using (var fs = new FileStream(filePath, FileMode.CreateNew))
 			{
 				await response.Content.CopyToAsync(fs);
@@ -264,6 +308,36 @@ namespace Blogifier.Core.Providers
 		}
 
 		#region Private members
+
+		private static bool IsPublicDownloadAddress(IPAddress address)
+		{
+			if (address.IsIPv4MappedToIPv6)
+				address = address.MapToIPv4();
+
+			var bytes = address.GetAddressBytes();
+			if (address.AddressFamily == AddressFamily.InterNetwork)
+			{
+				var first = bytes[0];
+				var second = bytes[1];
+				var third = bytes[2];
+				return first != 0 && first != 10 && first != 127 && first < 224
+					&& !(first == 100 && second >= 64 && second <= 127)
+					&& !(first == 169 && second == 254)
+					&& !(first == 172 && second >= 16 && second <= 31)
+					&& !(first == 192 && (second == 168 || (second == 0 && (third == 0 || third == 2))
+						|| (second == 88 && third == 99)))
+					&& !(first == 198 && (second == 18 || second == 19 || (second == 51 && third == 100)))
+					&& !(first == 203 && second == 0 && third == 113);
+			}
+
+			// Only global unicast IPv6, excluding transition and special-purpose ranges.
+			return address.AddressFamily == AddressFamily.InterNetworkV6 && address.ScopeId == 0
+				&& (bytes[0] & 0xe0) == 0x20
+				&& !(bytes[0] == 0x20 && bytes[1] == 0x02)
+				&& !(bytes[0] == 0x20 && bytes[1] == 0x01 &&
+					(bytes[2] <= 1 || (bytes[2] == 0x0d && bytes[3] == 0xb8)))
+				&& !(bytes[0] == 0x3f && (bytes[1] & 0xf0) == 0xf0);
+		}
 
 		private string ContentRoot
 		{
