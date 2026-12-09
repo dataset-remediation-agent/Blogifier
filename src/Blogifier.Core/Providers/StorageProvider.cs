@@ -59,7 +59,17 @@ namespace Blogifier.Core.Providers
 		public async Task<ThemeSettings> GetThemeSettings(string theme)
 		{
 			var settings = new ThemeSettings();
-			var fileName = Path.Combine(ContentRoot, $"wwwroot{_slash}themes{_slash}{theme.ToLower()}{_slash}settings.json");
+			var themesRoot = Path.Combine(ContentRoot, $"wwwroot{_slash}themes");
+			var rootFullPath = Path.GetFullPath(themesRoot);
+			var fileName = Path.GetFullPath(Path.Combine(rootFullPath, theme.ToLower(), "settings.json"));
+
+			var normalizedRoot = Path.TrimEndingDirectorySeparator(rootFullPath);
+			if (!fileName.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+			{
+				Serilog.Log.Error($"Invalid theme path: {theme}");
+				return await Task.FromResult(settings);
+			}
+
 			if (File.Exists(fileName))
 			{
 				try
