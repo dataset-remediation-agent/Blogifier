@@ -135,20 +135,18 @@ namespace Blogifier.Core.Providers
 
 		public async Task<bool> SaveThemeSettings(string theme, ThemeSettings settings)
 		{
-			if (string.IsNullOrWhiteSpace(theme) || theme == "." || theme == ".." ||
-				theme.Contains('/') || theme.Contains('\\') || theme.Contains(':') ||
-				theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-				return false;
 			try
 			{
+				if (string.IsNullOrWhiteSpace(theme) || theme == "." || theme == ".." ||
+					theme.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 ||
+					theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+					return false;
+
 				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
 				var themeDirectory = Path.Combine(themesRoot, theme.ToLower());
 				var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
-				if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-					return false;
-
-				// Do not let a linked theme directory or settings file redirect the save.
-				if ((File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) != 0 ||
+				if (!fileName.StartsWith(Path.TrimEndingDirectorySeparator(themesRoot) + _slash, StringComparison.Ordinal) ||
+					(File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) != 0 ||
 					new FileInfo(fileName).LinkTarget != null)
 					return false;
 				if (File.Exists(fileName))
