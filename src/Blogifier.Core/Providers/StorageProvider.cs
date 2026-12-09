@@ -64,27 +64,35 @@ namespace Blogifier.Core.Providers
 
 			var themeName = theme.ToLower();
 			if (themeName == "." || themeName == ".." ||
+				themeName.Contains('/') || themeName.Contains('\\') ||
 				themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-				themeName != Path.GetFileName(themeName))
+				themeName != Path.GetFileName(themeName) ||
+				(OperatingSystem.IsWindows() && (themeName.EndsWith('.') || themeName.EndsWith(' '))))
 				return settings;
 
 			var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
+			string themeDirectory;
 			string fileName;
 			try
 			{
-				fileName = Path.GetFullPath(Path.Combine(themesRoot, themeName, "settings.json"));
+				themeDirectory = Path.GetFullPath(Path.Combine(themesRoot, themeName));
+				fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
 			}
 			catch (PathTooLongException)
 			{
 				return settings;
 			}
-
 			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
 				return settings;
 			if (File.Exists(fileName))
 			{
 				try
 				{
+					// A linked theme directory or settings file could point outside the themes root.
+					if ((File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) != 0 ||
+						(File.GetAttributes(fileName) & FileAttributes.ReparsePoint) != 0)
+						return settings;
+
 					string jsonString = File.ReadAllText(fileName);
 					settings = JsonSerializer.Deserialize<ThemeSettings>(jsonString);
 				}
