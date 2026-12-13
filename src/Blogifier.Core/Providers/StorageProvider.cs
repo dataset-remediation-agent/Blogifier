@@ -60,7 +60,8 @@ namespace Blogifier.Core.Providers
 		{
 			var settings = new ThemeSettings();
 			var themeName = theme?.ToLower();
-			if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+			if (string.IsNullOrEmpty(themeName) || string.IsNullOrWhiteSpace(themeName) ||
+				themeName == "." || themeName == ".." || themeName.TrimEnd(' ', '.').Length == 0 ||
 				themeName.Contains('/') || themeName.Contains('\\') ||
 				themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
 			{
@@ -68,7 +69,8 @@ namespace Blogifier.Core.Providers
 			}
 
 			var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
-			var fileName = Path.GetFullPath(Path.Combine(themesRoot, themeName, "settings.json"));
+			var themeDirectory = Path.Combine(themesRoot, themeName);
+			var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
 			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
 			{
 				return settings;
@@ -77,6 +79,11 @@ namespace Blogifier.Core.Providers
 			{
 				try
 				{
+					// GetFullPath does not resolve links beneath the themes root.
+					if ((File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) != 0 ||
+						(File.GetAttributes(fileName) & FileAttributes.ReparsePoint) != 0)
+						return settings;
+
 					string jsonString = File.ReadAllText(fileName);
 					settings = JsonSerializer.Deserialize<ThemeSettings>(jsonString);
 				}
