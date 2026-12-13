@@ -126,21 +126,23 @@ namespace Blogifier.Core.Providers
 
 		public async Task<bool> SaveThemeSettings(string theme, ThemeSettings settings)
 		{
-			var themeName = theme?.ToLower();
-			if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
-				themeName.TrimEnd(' ', '.').Length == 0 || themeName.Contains('/') || themeName.Contains('\\') ||
-				themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-				return false;
 			try
 			{
+				var themeName = theme?.ToLower();
+				if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+					themeName.TrimEnd(' ', '.').Length == 0 || themeName.Contains('/') || themeName.Contains('\\') ||
+					themeName.Contains(':') || themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+					return false;
+
 				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
 				var themeDirectoryPath = Path.GetFullPath(Path.Combine(themesRoot, themeName));
 				var fileName = Path.GetFullPath(Path.Combine(themeDirectoryPath, "settings.json"));
-				if (string.Equals(themeDirectoryPath, themesRoot, StringComparison.Ordinal) ||
-					!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+				var themesRootPrefix = Path.TrimEndingDirectorySeparator(themesRoot) + Path.DirectorySeparatorChar;
+				if (string.Equals(themeDirectoryPath, Path.TrimEndingDirectorySeparator(themesRoot), StringComparison.Ordinal) ||
+					!fileName.StartsWith(themesRootPrefix, StringComparison.Ordinal))
 					return false;
 
-				// Do not follow links selected by the theme name.
+				// Do not follow a linked theme directory or settings file.
 				var themeDirectory = new DirectoryInfo(themeDirectoryPath);
 				if (!themeDirectory.Exists || (themeDirectory.Attributes & FileAttributes.ReparsePoint) != 0 ||
 					new FileInfo(fileName).LinkTarget != null)
@@ -152,7 +154,7 @@ namespace Blogifier.Core.Providers
 
 				string jsonString = JsonSerializer.Serialize(settings, options);
 
-				using FileStream createStream = File.Create(fileName);
+				using FileStream createStream = new FileStream(fileName, FileMode.CreateNew);
 				await JsonSerializer.SerializeAsync(createStream, settings, options);
 			}
 			catch (Exception ex)
