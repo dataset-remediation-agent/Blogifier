@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -210,8 +211,56 @@ namespace Blogifier.Core.Providers
 				 Path.Combine(_storageRoot, fileName) :
 				 Path.Combine(_storageRoot, path + _slash + fileName);
 
-			HttpClient client = new HttpClient();
-			var response = await client.GetAsync(requestUri);
+			if (requestUri == null || !requestUri.IsAbsoluteUri ||
+				(requestUri.Scheme != Uri.UriSchemeHttp && requestUri.Scheme != Uri.UriSchemeHttps) ||
+				requestUri.IsLoopback || string.IsNullOrEmpty(requestUri.Host))
+			{
+				throw new HttpRequestException("Imports require a public HTTP or HTTPS URL.");
+			}
+
+			using var handler = new SocketsHttpHandler
+			{
+				AllowAutoRedirect = false,
+				UseProxy = false,
+				ConnectCallback = async (context, cancellationToken) =>
+				{
+					var endpoint = context.DnsEndPoint;
+					var addresses = IPAddress.TryParse(endpoint.Host, out var literal)
+						? new[] { literal }
+						: await Dns.GetHostAddressesAsync(endpoint.Host).WaitAsync(cancellationToken);
+
+					// Validate the actual socket destination and connect without a second DNS lookup.
+					SocketException lastError = null;
+					foreach (var address in addresses)
+					{
+						if (!IsPublicImportAddress(address))
+							continue;
+
+						var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+						try
+						{
+							await socket.ConnectAsync(new IPEndPoint(address, endpoint.Port), cancellationToken);
+							return new NetworkStream(socket, ownsSocket: true);
+						}
+						catch (SocketException ex)
+						{
+							socket.Dispose();
+							lastError = ex;
+						}
+						catch
+						{
+							socket.Dispose();
+							throw;
+						}
+					}
+
+					throw new HttpRequestException("Could not connect to a public import address.", lastError);
+				}
+			};
+			using var client = new HttpClient(handler);
+			using var response = await client.GetAsync(requestUri);
+			if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400)
+				throw new HttpRequestException("Import URLs must not redirect.");
 			using (var fs = new FileStream(filePath, FileMode.CreateNew))
 			{
 				await response.Content.CopyToAsync(fs);
@@ -255,6 +304,35 @@ namespace Blogifier.Core.Providers
 		}
 
 		#region Private members
+
+		private static bool IsPublicImportAddress(IPAddress address)
+		{
+			if (address.IsIPv4MappedToIPv6)
+				address = address.MapToIPv4();
+
+			var bytes = address.GetAddressBytes();
+			if (address.AddressFamily == AddressFamily.InterNetwork)
+			{
+				return bytes[0] != 0 && bytes[0] != 10 && bytes[0] != 127 && bytes[0] < 224 &&
+					!(bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) &&
+					!(bytes[0] == 169 && bytes[1] == 254) &&
+					!(bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) &&
+					!(bytes[0] == 192 && (bytes[1] == 168 ||
+						(bytes[1] == 0 && (bytes[2] == 0 || bytes[2] == 2)) ||
+						(bytes[1] == 88 && bytes[2] == 99))) &&
+					!(bytes[0] == 198 && (bytes[1] == 18 || bytes[1] == 19 ||
+						(bytes[1] == 51 && bytes[2] == 100))) &&
+					!(bytes[0] == 203 && bytes[1] == 0 && bytes[2] == 113);
+			}
+
+			// Only global unicast IPv6, excluding special-purpose and transition ranges.
+			return address.AddressFamily == AddressFamily.InterNetworkV6 && address.ScopeId == 0 &&
+				(bytes[0] & 0xe0) == 0x20 &&
+				!(bytes[0] == 0x20 && bytes[1] == 0x02) &&
+				!(bytes[0] == 0x20 && bytes[1] == 0x01 &&
+					(bytes[2] < 2 || (bytes[2] == 0x0d && bytes[3] == 0xb8))) &&
+				!(bytes[0] == 0x3f && (bytes[1] & 0xf0) == 0xf0);
+		}
 
 		private string ContentRoot
 		{
