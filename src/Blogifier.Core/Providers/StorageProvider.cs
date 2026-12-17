@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -37,8 +38,33 @@ namespace Blogifier.Core.Providers
 
 		public bool FileExists(string path)
 		{
-			Serilog.Log.Information($"File exists: {Path.Combine(ContentRoot, path)}");
-			return File.Exists(Path.Combine(ContentRoot, path));
+			if (string.IsNullOrEmpty(path) || Path.IsPathRooted(path))
+				return false;
+
+			try
+			{
+				var root = Path.GetFullPath(ContentRoot);
+				var rootPrefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
+				var fullPath = Path.GetFullPath(Path.Combine(rootPrefix, path));
+				if (!fullPath.StartsWith(rootPrefix, StringComparison.Ordinal))
+					return false;
+
+				// GetFullPath normalizes the path but does not resolve links or junctions.
+				var currentPath = rootPrefix;
+				foreach (var component in fullPath.Substring(rootPrefix.Length).Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+				{
+					currentPath = Path.Combine(currentPath, component);
+					if ((File.GetAttributes(currentPath) & FileAttributes.ReparsePoint) != 0)
+						return false;
+				}
+
+				Serilog.Log.Information($"File exists: {fullPath}");
+				return File.Exists(fullPath);
+			}
+			catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is UnauthorizedAccessException || ex is NotSupportedException)
+			{
+				return false;
+			}
 		}
 
 		public async Task<IList<string>> GetThemes()
@@ -59,11 +85,47 @@ namespace Blogifier.Core.Providers
 		public async Task<ThemeSettings> GetThemeSettings(string theme)
 		{
 			var settings = new ThemeSettings();
-			var fileName = Path.Combine(ContentRoot, $"wwwroot{_slash}themes{_slash}{theme.ToLower()}{_slash}settings.json");
+			var themeName = theme?.ToLower();
+			if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+				themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+				themeName.Contains('/') || themeName.Contains('\\') || themeName.Contains(':'))
+			{
+				return settings;
+			}
+
+			var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
+			var themeDirectory = Path.Combine(themesRoot, themeName);
+			var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
+			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+			{
+				return settings;
+			}
+
+			// Do not follow links in the request-selected directory or settings file.
+			try
+			{
+				if (new DirectoryInfo(themeDirectory).LinkTarget != null ||
+					new FileInfo(fileName).LinkTarget != null)
+				{
+					return settings;
+				}
+			}
+			catch (IOException)
+			{
+				return settings;
+			}
+			catch (UnauthorizedAccessException)
+			{
+				return settings;
+			}
 			if (File.Exists(fileName))
 			{
 				try
 				{
+					// GetFullPath does not resolve links; do not follow them below the themes root.
+					if ((File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) != 0 ||
+						(File.GetAttributes(fileName) & FileAttributes.ReparsePoint) != 0)
+						return null;
 					string jsonString = File.ReadAllText(fileName);
 					settings = JsonSerializer.Deserialize<ThemeSettings>(jsonString);
 				}
@@ -79,9 +141,25 @@ namespace Blogifier.Core.Providers
 
 		public async Task<bool> SaveThemeSettings(string theme, ThemeSettings settings)
 		{
-			var fileName = Path.Combine(ContentRoot, $"wwwroot{_slash}themes{_slash}{theme.ToLower()}{_slash}settings.json");
 			try
 			{
+				var themeName = theme?.ToLower();
+				if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+					themeName.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 ||
+					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+					(OperatingSystem.IsWindows() && (themeName.EndsWith('.') || themeName.EndsWith(' '))))
+					return false;
+
+				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
+				var themeDirectory = Path.Combine(themesRoot, themeName);
+				var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
+				if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+					return false;
+
+				// Full-path normalization does not resolve filesystem links.
+				if ((File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) != 0 ||
+					new FileInfo(fileName).LinkTarget != null)
+					return false;
 				if (File.Exists(fileName))
 					File.Delete(fileName);
 
@@ -137,6 +215,10 @@ namespace Blogifier.Core.Providers
 
 		public async Task<string> UploadFromWeb(Uri requestUri, string root, string path = "")
 		{
+			if (requestUri == null || !requestUri.IsAbsoluteUri ||
+				(requestUri.Scheme != Uri.UriSchemeHttp && requestUri.Scheme != Uri.UriSchemeHttps) ||
+				string.IsNullOrEmpty(requestUri.Host) || !string.IsNullOrEmpty(requestUri.UserInfo))
+				throw new HttpRequestException("Imports require an absolute HTTP or HTTPS URL without credentials.");
 			path = path.Replace("/", _slash);
 			VerifyPath(path);
 
@@ -145,8 +227,44 @@ namespace Blogifier.Core.Providers
 				 Path.Combine(_storageRoot, fileName) :
 				 Path.Combine(_storageRoot, path + _slash + fileName);
 
-			HttpClient client = new HttpClient();
-			var response = await client.GetAsync(requestUri);
+			using var client = new HttpClient(new SocketsHttpHandler
+			{
+				AllowAutoRedirect = false,
+				UseProxy = false,
+				ConnectCallback = async (context, cancellationToken) =>
+				{
+					var endpoint = context.DnsEndPoint;
+					var addresses = await Dns.GetHostAddressesAsync(endpoint.Host).WaitAsync(cancellationToken);
+					SocketException lastError = null;
+					foreach (var address in addresses)
+					{
+						if (!IsPublicImportAddress(address))
+							continue;
+
+						// Connect to the checked IP directly so DNS cannot change the destination.
+						var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+						try
+						{
+							await socket.ConnectAsync(new IPEndPoint(address, endpoint.Port), cancellationToken);
+							return new NetworkStream(socket, ownsSocket: true);
+						}
+						catch (SocketException ex)
+						{
+							socket.Dispose();
+							lastError = ex;
+						}
+						catch
+						{
+							socket.Dispose();
+							throw;
+						}
+					}
+					throw new HttpRequestException("Could not connect to a public import address.", lastError);
+				}
+			});
+			using var response = await client.GetAsync(requestUri);
+			if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400)
+				throw new HttpRequestException("Import URLs must not redirect.");
 			using (var fs = new FileStream(filePath, FileMode.CreateNew))
 			{
 				await response.Content.CopyToAsync(fs);
@@ -191,6 +309,32 @@ namespace Blogifier.Core.Providers
 
 		#region Private members
 
+		private static bool IsPublicImportAddress(IPAddress address)
+		{
+			if (address.IsIPv4MappedToIPv6)
+				address = address.MapToIPv4();
+
+			var bytes = address.GetAddressBytes();
+			if (address.AddressFamily == AddressFamily.InterNetwork)
+			{
+				// Exclude local, shared, link-local, documentation and other special-use ranges.
+				return bytes[0] != 0 && bytes[0] != 10 && bytes[0] != 127 && bytes[0] < 224 &&
+					!(bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) &&
+					!(bytes[0] == 169 && bytes[1] == 254) &&
+					!(bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) &&
+					!(bytes[0] == 192 && (bytes[1] == 168 || (bytes[1] == 0 && bytes[2] <= 2) ||
+						(bytes[1] == 88 && bytes[2] == 99))) &&
+					!(bytes[0] == 198 && (bytes[1] == 18 || bytes[1] == 19 || (bytes[1] == 51 && bytes[2] == 100))) &&
+					!(bytes[0] == 203 && bytes[1] == 0 && bytes[2] == 113);
+			}
+
+			// Only global unicast IPv6, excluding special-purpose and transition prefixes.
+			return address.AddressFamily == AddressFamily.InterNetworkV6 && address.ScopeId == 0 &&
+				(bytes[0] & 0xe0) == 0x20 &&
+				!(bytes[0] == 0x20 && (bytes[1] == 0x02 || (bytes[1] == 0x01 &&
+					(bytes[2] < 2 || (bytes[2] == 0x0d && bytes[3] == 0xb8))))) &&
+				!(bytes[0] == 0x3f && bytes[1] == 0xff && bytes[2] < 0x10);
+		}
 		private string ContentRoot
 		{
 			get
