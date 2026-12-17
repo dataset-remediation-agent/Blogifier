@@ -68,7 +68,8 @@ namespace Blogifier.Core.Providers
 			}
 
 			var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
-			var fileName = Path.GetFullPath(Path.Combine(themesRoot, themeName, "settings.json"));
+			var themeDirectory = Path.Combine(themesRoot, themeName);
+			var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
 			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
 			{
 				return settings;
@@ -77,7 +78,7 @@ namespace Blogifier.Core.Providers
 			// Do not follow links in the request-selected directory or settings file.
 			try
 			{
-				if (new DirectoryInfo(Path.GetDirectoryName(fileName)).LinkTarget != null ||
+				if (new DirectoryInfo(themeDirectory).LinkTarget != null ||
 					new FileInfo(fileName).LinkTarget != null)
 				{
 					return settings;
@@ -95,6 +96,10 @@ namespace Blogifier.Core.Providers
 			{
 				try
 				{
+					// GetFullPath does not resolve links; do not follow them below the themes root.
+					if ((File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) != 0 ||
+						(File.GetAttributes(fileName) & FileAttributes.ReparsePoint) != 0)
+						return null;
 					string jsonString = File.ReadAllText(fileName);
 					settings = JsonSerializer.Deserialize<ThemeSettings>(jsonString);
 				}
