@@ -59,7 +59,38 @@ namespace Blogifier.Core.Providers
 		public async Task<ThemeSettings> GetThemeSettings(string theme)
 		{
 			var settings = new ThemeSettings();
-			var fileName = Path.Combine(ContentRoot, $"wwwroot{_slash}themes{_slash}{theme.ToLower()}{_slash}settings.json");
+			var themeName = theme?.ToLower();
+			if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+				themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+				themeName.Contains('/') || themeName.Contains('\\') || themeName.Contains(':'))
+			{
+				return settings;
+			}
+
+			var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
+			var fileName = Path.GetFullPath(Path.Combine(themesRoot, themeName, "settings.json"));
+			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+			{
+				return settings;
+			}
+
+			// Do not follow links in the request-selected directory or settings file.
+			try
+			{
+				if (new DirectoryInfo(Path.GetDirectoryName(fileName)).LinkTarget != null ||
+					new FileInfo(fileName).LinkTarget != null)
+				{
+					return settings;
+				}
+			}
+			catch (IOException)
+			{
+				return settings;
+			}
+			catch (UnauthorizedAccessException)
+			{
+				return settings;
+			}
 			if (File.Exists(fileName))
 			{
 				try
