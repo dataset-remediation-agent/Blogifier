@@ -126,7 +126,8 @@ namespace Blogifier.Core.Providers
 			{
 				var themeName = theme?.ToLower();
 				if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
-					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || themeName.Contains('\\') ||
+					themeName.Contains('/') || themeName.Contains('\\') ||
+					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
 					!string.Equals(themeName, Path.GetFileName(themeName), StringComparison.Ordinal))
 					return false;
 
@@ -135,7 +136,7 @@ namespace Blogifier.Core.Providers
 				if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
 					return false;
 
-				// A theme directory or settings link could point outside the themes root.
+				// A theme directory or settings file must not redirect the write outside the themes root.
 				var themeAttributes = File.GetAttributes(Path.GetDirectoryName(fileName));
 				var settingsAttributes = new FileInfo(fileName).Attributes;
 				if ((themeAttributes & FileAttributes.ReparsePoint) != 0 ||
