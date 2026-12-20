@@ -140,8 +140,14 @@ namespace Blogifier.Core.Providers
 				var themeDirectory = Path.GetFullPath(Path.Combine(themesRoot, themeName));
 				var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
 				if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
-					string.Equals(themeDirectory, themesRoot, StringComparison.Ordinal) ||
-					new DirectoryInfo(themeDirectory).LinkTarget != null || new FileInfo(fileName).LinkTarget != null)
+					string.Equals(themeDirectory, themesRoot, StringComparison.Ordinal))
+					return false;
+
+				// A theme directory or settings link could redirect operations outside the themes root.
+				if (new DirectoryInfo(themeDirectory).LinkTarget != null ||
+					new FileInfo(fileName).LinkTarget != null ||
+					(File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) != 0 ||
+					(File.Exists(fileName) && (File.GetAttributes(fileName) & FileAttributes.ReparsePoint) != 0))
 					return false;
 				if (File.Exists(fileName))
 					File.Delete(fileName);
