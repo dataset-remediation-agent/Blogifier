@@ -131,19 +131,23 @@ namespace Blogifier.Core.Providers
 		{
 			try
 			{
-				var themeName = theme?.ToLower();
-				if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
-					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || Path.GetFileName(themeName) != themeName)
+				if (string.IsNullOrWhiteSpace(theme))
+					return false;
+
+				var themeName = theme.ToLower();
+				if (themeName == "." || themeName == ".." || Path.GetFileName(themeName) != themeName ||
+					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
 					return false;
 
 				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
 				var fileName = Path.GetFullPath(Path.Combine(themesRoot, themeName, "settings.json"));
-				if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+				if (!fileName.StartsWith(Path.TrimEndingDirectorySeparator(themesRoot) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
 					return false;
 
 				// Do not follow links from the selected theme to another location.
-				if (new DirectoryInfo(Path.GetDirectoryName(fileName)).LinkTarget != null ||
-					new FileInfo(fileName).LinkTarget != null)
+				var themeDirectory = new DirectoryInfo(Path.GetDirectoryName(fileName));
+				if (!themeDirectory.Exists || (themeDirectory.Attributes & FileAttributes.ReparsePoint) != 0 ||
+					themeDirectory.LinkTarget != null || new FileInfo(fileName).LinkTarget != null)
 					return false;
 				if (File.Exists(fileName))
 					File.Delete(fileName);
