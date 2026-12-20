@@ -59,24 +59,35 @@ namespace Blogifier.Core.Providers
 		public async Task<ThemeSettings> GetThemeSettings(string theme)
 		{
 			var settings = new ThemeSettings();
-			if (string.IsNullOrEmpty(theme) || theme == "." || theme == ".." ||
-				theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || Path.GetFileName(theme) != theme)
+			var themeName = theme?.ToLower();
+			if (string.IsNullOrEmpty(theme) || string.IsNullOrWhiteSpace(themeName) ||
+				theme == "." || theme == ".." || themeName == "." || themeName == ".." ||
+				theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+				themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+				Path.GetFileName(theme) != theme ||
+				!string.Equals(themeName, Path.GetFileName(themeName), StringComparison.Ordinal))
+			{
 				return settings;
+			}
 
 			var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
-			var themeDirectory = Path.GetFullPath(Path.Combine(themesRoot, theme.ToLower()));
+			var themeDirectory = Path.GetFullPath(Path.Combine(themesRoot, themeName));
 			var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
 			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+			{
 				return settings;
-
-			// Do not follow links from a theme directory or its settings file.
-			if ((new DirectoryInfo(themeDirectory).Attributes & FileAttributes.ReparsePoint) != 0 ||
-				(new FileInfo(fileName).Attributes & FileAttributes.ReparsePoint) != 0)
-				return settings;
+			}
 			if (File.Exists(fileName))
 			{
 				try
 				{
+					// A normalized path can still escape through a linked theme directory or settings file.
+					if ((File.GetAttributes(Path.GetDirectoryName(fileName)) & FileAttributes.ReparsePoint) != 0 ||
+						(File.GetAttributes(fileName) & FileAttributes.ReparsePoint) != 0)
+					{
+						return settings;
+					}
+
 					string jsonString = File.ReadAllText(fileName);
 					settings = JsonSerializer.Deserialize<ThemeSettings>(jsonString);
 				}
