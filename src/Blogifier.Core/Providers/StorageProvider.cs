@@ -131,17 +131,15 @@ namespace Blogifier.Core.Providers
 		{
 			try
 			{
-				if (string.IsNullOrWhiteSpace(theme))
-					return false;
-
-				var themeName = theme.ToLower();
-				if (themeName == "." || themeName == ".." || Path.GetFileName(themeName) != themeName ||
-					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+				var themeName = theme?.ToLower();
+				if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+					themeName != Path.GetFileName(themeName) || themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
 					return false;
 
 				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
 				var fileName = Path.GetFullPath(Path.Combine(themesRoot, themeName, "settings.json"));
-				if (!fileName.StartsWith(Path.TrimEndingDirectorySeparator(themesRoot) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+				if (!fileName.StartsWith(Path.TrimEndingDirectorySeparator(themesRoot) + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+					Path.GetDirectoryName(fileName) == themesRoot)
 					return false;
 
 				// Do not follow links from the selected theme to another location.
