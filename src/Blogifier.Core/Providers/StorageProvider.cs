@@ -59,20 +59,32 @@ namespace Blogifier.Core.Providers
 		public async Task<ThemeSettings> GetThemeSettings(string theme)
 		{
 			var settings = new ThemeSettings();
-			if (string.IsNullOrWhiteSpace(theme) || theme == "." || theme == ".." ||
-				theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || theme.Contains('\\'))
+			var themeName = theme?.ToLower();
+			if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+				themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || themeName.Contains('\\') ||
+				!string.Equals(themeName, Path.GetFileName(themeName), StringComparison.Ordinal))
+			{
 				return settings;
+			}
 
 			var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
-			var themeDirectory = Path.Combine(themesRoot, theme.ToLower());
+			var themeDirectory = Path.Combine(themesRoot, themeName);
 			var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
 			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
 				new DirectoryInfo(themeDirectory).LinkTarget != null || new FileInfo(fileName).LinkTarget != null)
+			{
 				return settings;
+			}
 			if (File.Exists(fileName))
 			{
 				try
 				{
+					// Do not follow links or junctions in the theme directory or settings file.
+					if ((File.GetAttributes(Path.GetDirectoryName(fileName)) & FileAttributes.ReparsePoint) != 0 ||
+						(File.GetAttributes(fileName) & FileAttributes.ReparsePoint) != 0)
+					{
+						return settings;
+					}
 					string jsonString = File.ReadAllText(fileName);
 					settings = JsonSerializer.Deserialize<ThemeSettings>(jsonString);
 				}
