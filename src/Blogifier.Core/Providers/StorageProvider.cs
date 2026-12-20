@@ -59,32 +59,40 @@ namespace Blogifier.Core.Providers
 		public async Task<ThemeSettings> GetThemeSettings(string theme)
 		{
 			var settings = new ThemeSettings();
-			if (string.IsNullOrWhiteSpace(theme) || theme == "." || theme == ".." ||
-				theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || theme.Contains('\\') ||
-				!string.Equals(theme, Path.GetFileName(theme), StringComparison.Ordinal))
-				return settings;
-
-			var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
-			var themeDirectory = Path.Combine(themesRoot, theme.ToLower());
-			var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
-			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-				return settings;
-
-			// Do not follow links from within the themes directory to another location.
-			if (new DirectoryInfo(themeDirectory).LinkTarget != null || new FileInfo(fileName).LinkTarget != null)
-				return settings;
-			if (File.Exists(fileName))
+			var themeName = theme?.ToLower();
+			if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+				themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || themeName.Contains('\\') ||
+				!string.Equals(themeName, Path.GetFileName(themeName), StringComparison.Ordinal))
 			{
-				try
+				return settings;
+			}
+
+			try
+			{
+				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
+				var themeDirectory = Path.Combine(themesRoot, themeName);
+				var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
+				if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+					!File.Exists(fileName))
 				{
-					string jsonString = File.ReadAllText(fileName);
-					settings = JsonSerializer.Deserialize<ThemeSettings>(jsonString);
+					return settings;
 				}
-				catch (Exception ex)
+
+				// Do not follow links in the theme directory or settings file.
+				if (new DirectoryInfo(themeDirectory).LinkTarget != null || new FileInfo(fileName).LinkTarget != null ||
+					(File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) != 0 ||
+					(File.GetAttributes(fileName) & FileAttributes.ReparsePoint) != 0)
 				{
-					Serilog.Log.Error($"Error reading theme settings: {ex.Message}");
-					return null;
+					return settings;
 				}
+
+				string jsonString = File.ReadAllText(fileName);
+				settings = JsonSerializer.Deserialize<ThemeSettings>(jsonString);
+			}
+			catch (Exception ex)
+			{
+				Serilog.Log.Error($"Error reading theme settings: {ex.Message}");
+				return null;
 			}
 
 			return await Task.FromResult(settings);
