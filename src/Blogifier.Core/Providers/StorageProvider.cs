@@ -133,8 +133,13 @@ namespace Blogifier.Core.Providers
 			{
 				var themeName = theme?.ToLower();
 				if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
-					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || Path.GetFileName(themeName) != themeName)
+					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+					themeName.Contains('/') || themeName.Contains('\\') ||
+					Path.GetFileName(themeName) != themeName ||
+					(OperatingSystem.IsWindows() && (themeName.EndsWith('.') || themeName.EndsWith(' '))))
+				{
 					return false;
+				}
 
 				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
 				var themeDirectory = Path.GetFullPath(Path.Combine(themesRoot, themeName));
