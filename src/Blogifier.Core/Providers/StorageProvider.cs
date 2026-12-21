@@ -37,8 +37,40 @@ namespace Blogifier.Core.Providers
 
 		public bool FileExists(string path)
 		{
-			Serilog.Log.Information($"File exists: {Path.Combine(ContentRoot, path)}");
-			return File.Exists(Path.Combine(ContentRoot, path));
+			if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path))
+				return false;
+
+			try
+			{
+				var contentRoot = Path.GetFullPath(ContentRoot);
+				var webRoot = Path.Combine(contentRoot, "wwwroot");
+				var themesRoot = Path.Combine(webRoot, "themes");
+				var prefix = themesRoot + Path.DirectorySeparatorChar;
+				var fullPath = Path.GetFullPath(Path.Combine(contentRoot, path));
+				if (!fullPath.StartsWith(prefix, StringComparison.Ordinal) || fullPath.Length == prefix.Length)
+					return false;
+
+				// Check each component before descending so links cannot redirect the lookup.
+				if ((File.GetAttributes(webRoot) & FileAttributes.ReparsePoint) != 0 ||
+					(File.GetAttributes(themesRoot) & FileAttributes.ReparsePoint) != 0)
+					return false;
+
+				var current = themesRoot;
+				foreach (var component in fullPath.Substring(prefix.Length).Split(Path.DirectorySeparatorChar))
+				{
+					current = Path.Combine(current, component);
+					if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+						return false;
+				}
+
+				Serilog.Log.Information("Checking for a file in theme storage");
+				return File.Exists(fullPath);
+			}
+			catch (Exception ex) when (ex is ArgumentException || ex is IOException ||
+				ex is NotSupportedException || ex is UnauthorizedAccessException)
+			{
+				return false;
+			}
 		}
 
 		public async Task<IList<string>> GetThemes()
