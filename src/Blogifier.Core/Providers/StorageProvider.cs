@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -217,8 +218,53 @@ namespace Blogifier.Core.Providers
 				 Path.Combine(_storageRoot, fileName) :
 				 Path.Combine(_storageRoot, path + _slash + fileName);
 
-			HttpClient client = new HttpClient();
-			var response = await client.GetAsync(requestUri);
+			if (requestUri == null || !Uri.TryCreate(requestUri.OriginalString, UriKind.Absolute, out var downloadUri) ||
+				(downloadUri.Scheme != Uri.UriSchemeHttp && downloadUri.Scheme != Uri.UriSchemeHttps) ||
+				string.IsNullOrEmpty(downloadUri.Host) || downloadUri.UserInfo.Length != 0)
+			{
+				throw new HttpRequestException("A public HTTP or HTTPS download URL is required.");
+			}
+
+			using var client = new HttpClient(new SocketsHttpHandler
+			{
+				AllowAutoRedirect = false,
+				UseProxy = false,
+				ConnectCallback = async (context, cancellationToken) =>
+				{
+					var endpoint = context.DnsEndPoint;
+					var addresses = await Dns.GetHostAddressesAsync(endpoint.Host, cancellationToken);
+					if (addresses.Length == 0 || Array.Exists(addresses, address => !IsPublicDownloadAddress(address)))
+					{
+						throw new HttpRequestException("The download host must resolve only to public addresses.");
+					}
+
+					// Connect directly to a checked address without resolving the host again.
+					SocketException lastError = null;
+					foreach (var address in addresses)
+					{
+						var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+						try
+						{
+							await socket.ConnectAsync(new IPEndPoint(address, endpoint.Port), cancellationToken);
+							return new NetworkStream(socket, ownsSocket: true);
+						}
+						catch (SocketException ex)
+						{
+							socket.Dispose();
+							lastError = ex;
+						}
+						catch
+						{
+							socket.Dispose();
+							throw;
+						}
+					}
+
+					throw new HttpRequestException("Could not connect to the download host.", lastError);
+				}
+			});
+			using var response = await client.GetAsync(downloadUri);
+			response.EnsureSuccessStatusCode();
 			using (var fs = new FileStream(filePath, FileMode.CreateNew))
 			{
 				await response.Content.CopyToAsync(fs);
@@ -263,6 +309,33 @@ namespace Blogifier.Core.Providers
 
 		#region Private members
 
+		private static bool IsPublicDownloadAddress(IPAddress address)
+		{
+			if (address.IsIPv4MappedToIPv6)
+				address = address.MapToIPv4();
+
+			var bytes = address.GetAddressBytes();
+			if (address.AddressFamily == AddressFamily.InterNetwork)
+			{
+				int first = bytes[0], second = bytes[1], third = bytes[2];
+				return first != 0 && first != 10 && first != 127 && first < 224 &&
+					!(first == 100 && second >= 64 && second <= 127) &&
+					!(first == 169 && second == 254) &&
+					!(first == 172 && second >= 16 && second <= 31) &&
+					!(first == 192 && (second == 168 ||
+						(second == 0 && (third == 0 || third == 2)) || (second == 88 && third == 99))) &&
+					!(first == 198 && (second == 18 || second == 19 || (second == 51 && third == 100))) &&
+					!(first == 203 && second == 0 && third == 113);
+			}
+
+			// Require global unicast and exclude special-purpose, transition and documentation ranges.
+			return address.AddressFamily == AddressFamily.InterNetworkV6 && address.ScopeId == 0 &&
+				(bytes[0] & 0xe0) == 0x20 &&
+				!(bytes[0] == 0x20 && bytes[1] == 0x01 &&
+					(bytes[2] < 0x02 || (bytes[2] == 0x0d && bytes[3] == 0xb8))) &&
+				!(bytes[0] == 0x20 && bytes[1] == 0x02) &&
+				!(bytes[0] == 0x3f && bytes[1] == 0xff && (bytes[2] & 0xf0) == 0);
+		}
 		private string ContentRoot
 		{
 			get
