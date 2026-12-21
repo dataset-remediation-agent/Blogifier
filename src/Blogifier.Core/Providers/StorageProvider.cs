@@ -61,6 +61,7 @@ namespace Blogifier.Core.Providers
 			var settings = new ThemeSettings();
 			var themeName = theme?.ToLower();
 			if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+				themeName != Path.GetFileName(themeName) ||
 				themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
 				!string.Equals(themeName, Path.GetFileName(themeName), StringComparison.Ordinal))
 			{
@@ -71,6 +72,7 @@ namespace Blogifier.Core.Providers
 			var themeDirectory = Path.Combine(themesRoot, themeName);
 			var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
 			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+				Path.GetDirectoryName(fileName) == themesRoot ||
 				new DirectoryInfo(themeDirectory).LinkTarget != null || new FileInfo(fileName).LinkTarget != null)
 			{
 				return settings;
@@ -79,6 +81,10 @@ namespace Blogifier.Core.Providers
 			{
 				try
 				{
+					// Neither the theme directory nor its settings file may redirect the read.
+					if ((File.GetAttributes(Path.GetDirectoryName(fileName)) & FileAttributes.ReparsePoint) != 0 ||
+						(File.GetAttributes(fileName) & FileAttributes.ReparsePoint) != 0)
+						return settings;
 					string jsonString = File.ReadAllText(fileName);
 					settings = JsonSerializer.Deserialize<ThemeSettings>(jsonString);
 				}
