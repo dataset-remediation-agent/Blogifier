@@ -136,7 +136,11 @@ namespace Blogifier.Core.Providers
 			{
 				var themeName = theme?.ToLower();
 				if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
-					themeName != Path.GetFileName(themeName) || themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+					themeName != Path.GetFileName(themeName) ||
+					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+					themeName.EndsWith(".", StringComparison.Ordinal) ||
+					themeName.EndsWith(" ", StringComparison.Ordinal) ||
+					themeName.Contains('/') || themeName.Contains('\\') || themeName.Contains(':'))
 					return false;
 
 				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
@@ -147,6 +151,7 @@ namespace Blogifier.Core.Providers
 				// Do not follow links in the request-selected directory or settings file.
 				var themeDirectory = new DirectoryInfo(Path.GetDirectoryName(fileName));
 				if (!themeDirectory.Exists || (themeDirectory.Attributes & FileAttributes.ReparsePoint) != 0 ||
+					themeDirectory.LinkTarget != null ||
 					new FileInfo(fileName).LinkTarget != null)
 					return false;
 				if (File.Exists(fileName))
