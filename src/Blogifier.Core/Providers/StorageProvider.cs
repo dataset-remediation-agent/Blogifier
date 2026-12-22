@@ -59,8 +59,21 @@ namespace Blogifier.Core.Providers
 		public async Task<ThemeSettings> GetThemeSettings(string theme)
 		{
 			var settings = new ThemeSettings();
-			var fileName = Path.Combine(ContentRoot, $"wwwroot{_slash}themes{_slash}{theme.ToLower()}{_slash}settings.json");
-			if (File.Exists(fileName))
+			if (string.IsNullOrWhiteSpace(theme) || theme == "." || theme == ".." ||
+				theme.IndexOf('\\') >= 0 || theme.IndexOf('/') >= 0 ||
+				theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+				return settings;
+
+			var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
+			var themeDirectory = Path.Combine(themesRoot, theme.ToLower());
+			var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
+			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+				return settings;
+
+			// GetFullPath does not resolve symbolic links or junctions.
+			if ((new DirectoryInfo(Path.GetDirectoryName(fileName)).Attributes & FileAttributes.ReparsePoint) == 0 &&
+				(new FileInfo(fileName).Attributes & FileAttributes.ReparsePoint) == 0 &&
+				File.Exists(fileName))
 			{
 				try
 				{
