@@ -132,11 +132,13 @@ namespace Blogifier.Core.Providers
 
 				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
 				var fileName = Path.GetFullPath(Path.Combine(themesRoot, themeName, "settings.json"));
-				if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+				if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+					!string.Equals(Path.GetDirectoryName(Path.GetDirectoryName(fileName)), themesRoot, StringComparison.Ordinal))
 					return false;
 
 				// Do not let a linked theme directory or settings file redirect the save.
 				if (new DirectoryInfo(Path.GetDirectoryName(fileName)).LinkTarget != null ||
+					(File.GetAttributes(Path.GetDirectoryName(fileName)) & FileAttributes.ReparsePoint) != 0 ||
 					new FileInfo(fileName).LinkTarget != null)
 					return false;
 				if (File.Exists(fileName))
