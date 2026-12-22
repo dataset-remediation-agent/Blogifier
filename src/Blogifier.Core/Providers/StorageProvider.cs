@@ -132,11 +132,12 @@ namespace Blogifier.Core.Providers
 			try
 			{
 				var themeName = theme?.ToLower();
-				if (string.IsNullOrEmpty(theme) || theme == "." || theme == ".." ||
+				if (string.IsNullOrWhiteSpace(theme) || theme == "." || theme == ".." ||
 					theme.IndexOf('\\') >= 0 || theme.IndexOf('/') >= 0 ||
 					theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-					string.IsNullOrEmpty(themeName) || themeName == "." || themeName == ".." ||
-					themeName != Path.GetFileName(themeName) || themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+					string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+					!string.Equals(themeName, Path.GetFileName(themeName), StringComparison.Ordinal))
 					return false;
 
 				var themesRoot = new DirectoryInfo(Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes")));
@@ -153,7 +154,8 @@ namespace Blogifier.Core.Providers
 					}
 				}
 
-				if (themeDirectory == null || (themeDirectory.Attributes & FileAttributes.ReparsePoint) != 0)
+				if (themeDirectory == null || !themeDirectory.Exists ||
+					(themeDirectory.Attributes & FileAttributes.ReparsePoint) != 0)
 					return false;
 
 				var fileName = Path.GetFullPath(Path.Combine(themeDirectory.FullName, "settings.json"));
