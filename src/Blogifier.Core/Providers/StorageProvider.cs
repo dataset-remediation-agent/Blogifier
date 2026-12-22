@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -229,8 +230,50 @@ namespace Blogifier.Core.Providers
 				 Path.Combine(_storageRoot, fileName) :
 				 Path.Combine(_storageRoot, path + _slash + fileName);
 
-			HttpClient client = new HttpClient();
-			var response = await client.GetAsync(requestUri);
+			if (!Uri.TryCreate(requestUri.OriginalString, UriKind.Absolute, out var downloadUri) ||
+				(downloadUri.Scheme != Uri.UriSchemeHttp && downloadUri.Scheme != Uri.UriSchemeHttps) ||
+				downloadUri.Host.Length == 0 || downloadUri.UserInfo.Length != 0)
+			{
+				throw new HttpRequestException("An absolute HTTP or HTTPS image URL is required.");
+			}
+
+			using var client = new HttpClient(new SocketsHttpHandler
+			{
+				AllowAutoRedirect = false,
+				UseProxy = false,
+				ConnectCallback = async (context, cancellationToken) =>
+				{
+					var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host).WaitAsync(cancellationToken);
+					if (addresses.Length == 0 || Array.Exists(addresses, address => !IsPublicImageAddress(address)))
+						throw new HttpRequestException("The image host must resolve only to public addresses.");
+
+					// Connect by IP so DNS cannot change the destination after validation.
+					SocketException lastError = null;
+					foreach (var address in addresses)
+					{
+						var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+						try
+						{
+							await socket.ConnectAsync(new IPEndPoint(address, context.DnsEndPoint.Port), cancellationToken);
+							return new NetworkStream(socket, ownsSocket: true);
+						}
+						catch (SocketException ex)
+						{
+							socket.Dispose();
+							lastError = ex;
+						}
+						catch
+						{
+							socket.Dispose();
+							throw;
+						}
+					}
+
+					throw new HttpRequestException("Could not connect to the image host.", lastError);
+				}
+			});
+			using var response = await client.GetAsync(downloadUri);
+			response.EnsureSuccessStatusCode();
 			using (var fs = new FileStream(filePath, FileMode.CreateNew))
 			{
 				await response.Content.CopyToAsync(fs);
@@ -274,6 +317,30 @@ namespace Blogifier.Core.Providers
 		}
 
 		#region Private members
+
+		private static bool IsPublicImageAddress(IPAddress address)
+		{
+			if (address.IsIPv4MappedToIPv6)
+				address = address.MapToIPv4();
+
+			var bytes = address.GetAddressBytes();
+			if (address.AddressFamily == AddressFamily.InterNetwork)
+			{
+				return bytes[0] != 0 && bytes[0] != 10 && bytes[0] != 127 && bytes[0] < 224 &&
+					!(bytes[0] == 100 && (bytes[1] & 0xc0) == 64) &&
+					!(bytes[0] == 169 && bytes[1] == 254) &&
+					!(bytes[0] == 172 && (bytes[1] & 0xf0) == 16) &&
+					!(bytes[0] == 192 && (bytes[1] == 168 || (bytes[1] == 0 && (bytes[2] == 0 || bytes[2] == 2)))) &&
+					!(bytes[0] == 198 && (bytes[1] == 18 || bytes[1] == 19 || (bytes[1] == 51 && bytes[2] == 100))) &&
+					!(bytes[0] == 203 && bytes[1] == 0 && bytes[2] == 113);
+			}
+
+			// Only global unicast, excluding special-purpose and transition prefixes.
+			return address.AddressFamily == AddressFamily.InterNetworkV6 && address.ScopeId == 0 &&
+				(bytes[0] & 0xe0) == 0x20 &&
+				!(bytes[0] == 0x20 && bytes[1] == 0x02) &&
+				!(bytes[0] == 0x20 && bytes[1] == 0x01 && (bytes[2] < 2 || (bytes[2] == 0x0d && bytes[3] == 0xb8)));
+		}
 
 		private string ContentRoot
 		{
