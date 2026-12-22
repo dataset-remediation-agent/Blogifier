@@ -129,9 +129,30 @@ namespace Blogifier.Core.Providers
 
 		public async Task<bool> SaveThemeSettings(string theme, ThemeSettings settings)
 		{
-			var fileName = Path.Combine(ContentRoot, $"wwwroot{_slash}themes{_slash}{theme.ToLower()}{_slash}settings.json");
 			try
 			{
+				if (string.IsNullOrEmpty(theme))
+					return false;
+
+				var themesRoot = new DirectoryInfo(Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes")));
+				var themeName = theme.ToLower();
+				DirectoryInfo themeDirectory = null;
+				foreach (var directory in themesRoot.EnumerateDirectories())
+				{
+					if (string.Equals(directory.Name, themeName, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+					{
+						themeDirectory = directory;
+						break;
+					}
+				}
+
+				if (themeDirectory == null || (themeDirectory.Attributes & FileAttributes.ReparsePoint) != 0)
+					return false;
+
+				var fileName = Path.GetFullPath(Path.Combine(themeDirectory.FullName, "settings.json"));
+				if (!fileName.StartsWith(themesRoot.FullName + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+					new FileInfo(fileName).LinkTarget != null)
+					return false;
 				if (File.Exists(fileName))
 					File.Delete(fileName);
 
