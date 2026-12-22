@@ -59,43 +59,30 @@ namespace Blogifier.Core.Providers
 		public async Task<ThemeSettings> GetThemeSettings(string theme)
 		{
 			var settings = new ThemeSettings();
-			if (string.IsNullOrWhiteSpace(theme) || theme == "." || theme == ".." ||
-				theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || theme.Contains('\\'))
+			var themeName = theme?.ToLower();
+			if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+				themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || themeName.Contains('\\') ||
+				!string.Equals(themeName, Path.GetFileName(themeName), StringComparison.Ordinal))
 				return settings;
 
-			var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
-			var themeDirectory = Path.Combine(themesRoot, theme.ToLower());
-			var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
-			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-				return settings;
-
-			// Do not follow links in the request-selected directory or settings file.
 			try
 			{
-				if ((new DirectoryInfo(themeDirectory).Attributes & FileAttributes.ReparsePoint) != 0 ||
-					(new FileInfo(fileName).Attributes & FileAttributes.ReparsePoint) != 0)
-					return settings;
-			}
-			catch (IOException)
-			{
-				return settings;
-			}
-			catch (UnauthorizedAccessException)
-			{
-				return settings;
-			}
-			if (File.Exists(fileName))
-			{
-				try
+				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
+				var themeDirectory = Path.Combine(themesRoot, themeName);
+				var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
+				if (fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+					File.Exists(fileName) &&
+					(File.GetAttributes(themeDirectory) & FileAttributes.ReparsePoint) == 0 &&
+					(File.GetAttributes(fileName) & FileAttributes.ReparsePoint) == 0)
 				{
 					string jsonString = File.ReadAllText(fileName);
 					settings = JsonSerializer.Deserialize<ThemeSettings>(jsonString);
 				}
-				catch (Exception ex)
-				{
-					Serilog.Log.Error($"Error reading theme settings: {ex.Message}");
-					return null;
-				}
+			}
+			catch (Exception ex)
+			{
+				Serilog.Log.Error($"Error reading theme settings: {ex.Message}");
+				return null;
 			}
 
 			return await Task.FromResult(settings);
