@@ -37,8 +37,40 @@ namespace Blogifier.Core.Providers
 
 		public bool FileExists(string path)
 		{
-			Serilog.Log.Information($"File exists: {Path.Combine(ContentRoot, path)}");
-			return File.Exists(Path.Combine(ContentRoot, path));
+			if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path))
+				return false;
+
+			var contentRoot = Path.GetFullPath(ContentRoot);
+			var webRoot = Path.Combine(contentRoot, "wwwroot");
+			var themesRoot = Path.Combine(webRoot, "themes") + Path.DirectorySeparatorChar;
+			string fullPath;
+			try
+			{
+				fullPath = Path.GetFullPath(Path.Combine(contentRoot, path));
+				if (!fullPath.StartsWith(themesRoot, StringComparison.Ordinal))
+					return false;
+
+				// Do not follow links or junctions out of the theme directory.
+				var current = webRoot;
+				if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+					return false;
+
+				foreach (var segment in fullPath.Substring(webRoot.Length + 1).Split(Path.DirectorySeparatorChar))
+				{
+					if (segment.Length == 0 || segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+						return false;
+
+					current = Path.Combine(current, segment);
+					if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+						return false;
+				}
+			}
+			catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is UnauthorizedAccessException || ex is NotSupportedException)
+			{
+				return false;
+			}
+
+			return File.Exists(fullPath);
 		}
 
 		public async Task<IList<string>> GetThemes()
