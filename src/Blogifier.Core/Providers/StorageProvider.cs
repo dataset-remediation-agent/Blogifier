@@ -37,8 +37,40 @@ namespace Blogifier.Core.Providers
 
 		public bool FileExists(string path)
 		{
-			Serilog.Log.Information($"File exists: {Path.Combine(ContentRoot, path)}");
-			return File.Exists(Path.Combine(ContentRoot, path));
+			if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path) ||
+				(OperatingSystem.IsWindows() && path.Contains(':')))
+				return false;
+
+			try
+			{
+				var contentRoot = ContentRoot;
+				var webRoot = Path.GetFullPath(Path.Combine(contentRoot, "wwwroot"));
+				var themesRoot = Path.Combine(webRoot, "themes");
+				var prefix = themesRoot + Path.DirectorySeparatorChar;
+				var fullPath = Path.GetFullPath(Path.Combine(contentRoot, path));
+				if (!fullPath.StartsWith(prefix, StringComparison.Ordinal))
+					return false;
+
+				// GetFullPath normalizes the path but does not resolve symbolic links or junctions.
+				if ((File.GetAttributes(webRoot) & FileAttributes.ReparsePoint) != 0 ||
+					(File.GetAttributes(themesRoot) & FileAttributes.ReparsePoint) != 0)
+					return false;
+
+				var currentPath = themesRoot;
+				foreach (var component in fullPath.Substring(prefix.Length).Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+				{
+					currentPath = Path.Combine(currentPath, component);
+					if ((File.GetAttributes(currentPath) & FileAttributes.ReparsePoint) != 0)
+						return false;
+				}
+
+				return File.Exists(fullPath);
+			}
+			catch (Exception ex) when (ex is ArgumentException || ex is IOException ||
+				ex is NotSupportedException || ex is UnauthorizedAccessException)
+			{
+				return false;
+			}
 		}
 
 		public async Task<IList<string>> GetThemes()
