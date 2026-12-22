@@ -59,24 +59,29 @@ namespace Blogifier.Core.Providers
 		public async Task<ThemeSettings> GetThemeSettings(string theme)
 		{
 			var settings = new ThemeSettings();
+			var themeName = theme?.ToLower();
 			if (string.IsNullOrWhiteSpace(theme) || theme == "." || theme == ".." ||
 				theme.IndexOf('\\') >= 0 || theme.IndexOf('/') >= 0 ||
-				theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+				theme.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+				string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+				themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+				!string.Equals(themeName, Path.GetFileName(themeName), StringComparison.Ordinal))
 				return settings;
 
 			var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
-			var themeDirectory = Path.Combine(themesRoot, theme.ToLower());
+			var themeDirectory = Path.Combine(themesRoot, themeName);
 			var fileName = Path.GetFullPath(Path.Combine(themeDirectory, "settings.json"));
 			if (!fileName.StartsWith(themesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal))
 				return settings;
-
-			// GetFullPath does not resolve symbolic links or junctions.
-			if ((new DirectoryInfo(Path.GetDirectoryName(fileName)).Attributes & FileAttributes.ReparsePoint) == 0 &&
-				(new FileInfo(fileName).Attributes & FileAttributes.ReparsePoint) == 0 &&
-				File.Exists(fileName))
+			if (File.Exists(fileName))
 			{
 				try
 				{
+					// Do not follow links from a theme directory or its settings file.
+					if ((File.GetAttributes(Path.GetDirectoryName(fileName)) & FileAttributes.ReparsePoint) != 0 ||
+						(File.GetAttributes(fileName) & FileAttributes.ReparsePoint) != 0)
+						return settings;
+
 					string jsonString = File.ReadAllText(fileName);
 					settings = JsonSerializer.Deserialize<ThemeSettings>(jsonString);
 				}
