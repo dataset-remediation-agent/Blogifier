@@ -128,8 +128,10 @@ namespace Blogifier.Core.Providers
 			{
 				var themeName = theme?.ToLower();
 				if (string.IsNullOrWhiteSpace(themeName) || themeName == "." || themeName == ".." ||
+					themeName.Contains('/') || themeName.Contains('\\') || themeName.Contains(':') ||
 					themeName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-					!string.Equals(themeName, Path.GetFileName(themeName), StringComparison.Ordinal))
+					!string.Equals(themeName, Path.GetFileName(themeName), StringComparison.Ordinal) ||
+					(OperatingSystem.IsWindows() && (themeName.EndsWith('.') || themeName.EndsWith(' '))))
 					return false;
 
 				var themesRoot = Path.GetFullPath(Path.Combine(ContentRoot, "wwwroot", "themes"));
